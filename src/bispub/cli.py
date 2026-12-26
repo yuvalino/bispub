@@ -1,0 +1,180 @@
+"""The ``bispub`` command."""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from . import config
+from .mod import Mod, meta_cpp
+from .publish import TAGS, SettingsError, plan, publish
+from .steam import LEGAL, VISIBILITY, Item, Steam, SteamError
+
+
+def size(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
+
+
+def report(mod: Mod) -> bool:
+    problems = mod.check()
+    for p in problems:
+        print(("error: " if p.fatal else "warning: ") + p.text)
+    print(f"{mod.folder}: {len(mod.pbos)} PBOs, {size(mod.size)}, "
+          f"signed by {', '.join(sorted({s.key for s in mod.signatures()})) or 'nobody'}")
+    return not any(p.fatal for p in problems)
+
+
+def show(item: Item) -> None:
+    print(f"{item.title}\n  id          {item.id}\n  page        {item.url}\n  visibility  {item.visibility}\n"
+          f"  updated     {time.strftime('%Y-%m-%d %H:%M', time.localtime(item.updated))}\n  tags        {', '.join(item.tags)}")
+    for k, v in sorted(item.keys):
+        print(f"  {k:<16}{v}")
+
+
+def cmd_check(a) -> int:
+    c = config.load(config.find(Path.cwd()) if not a.mod else None)
+    return 0 if report(Mod(a.mod or c.mod or ".")) else 1
+
+
+def cmd_list(a) -> int:
+    with Steam() as steam:
+        for i in steam.mine():
+            print(f"{i.id:<12}{i.visibility:<10}{time.strftime('%Y-%m-%d', time.localtime(i.updated)):<12}{i.title}")
+    return 0
+
+
+def cmd_info(a) -> int:
+    mod = None if a.item.isdigit() else Mod(a.item)
+    id = int(a.item) if mod is None else mod.published_id
+    if not id:
+        raise SettingsError(f"{a.item} has no Workshop id in its meta.cpp")
+    with Steam() as steam:
+        item = steam.item(id)
+    if item is None:
+        raise SteamError(f"item {id} does not exist, or you may not see it")
+    show(item)
+    if mod:
+        # Steam does not keep the case of these values
+        theirs = {v.lower() for k, v in item.keys if k == "bis_longHash"}
+        same = dict(mod.content_tags())["bis_longHash"].lower() in theirs
+        print(f"{mod.folder} is " + ("this version" if same else "a DIFFERENT version"))
+    return 0
+
+
+def cmd_publish(a) -> int:
+    path = Path(a.config) if a.config else config.find(Path(a.mod) if a.mod else Path.cwd())
+    c = config.load(path)
+    s = c.settings
+    folder = a.mod or c.mod
+    if not folder:
+        raise SettingsError(f"name the mod folder, or set mod in {config.NAME}")
+    mod = Mod(folder)
+    for name in ("id", "title", "description", "visibility"):
+        if getattr(a, name) is not None:
+            setattr(s, name, getattr(a, name))
+    if a.description_file:
+        s.description = config.read_text(Path(a.description_file))
+    if a.preview:
+        s.preview = Path(a.preview)
+    if a.tag:
+        s.tags = a.tag
+    s.changes = config.read_text(Path(a.changes_file)) if a.changes_file else a.changes or ""
+    s.id = 0 if a.new else s.id or mod.published_id
+    s.check()
+    if not report(mod):
+        print("not published")
+        return 1
+    with Steam() as steam:
+        item = None
+        if s.id:
+            item = steam.item(s.id)
+            if item is None:
+                raise SteamError(f"item {s.id} does not exist, or you may not see it; use --new for a new one")
+        u = plan(mod, s, item)
+        print(f"\n{'update ' + str(item.id) if item else 'NEW item'}: {u.title or item.title}")
+        if item and item.owner != steam.user:
+            print("  warning: this item belongs to another account")
+        kept = lambda v, old: v if v is not None else f"{old} (unchanged)"
+        print(f"  visibility  {kept(u.visibility, item and item.visibility)}\n"
+              f"  tags        {kept(', '.join(u.tags) if u.tags is not None else None, item and ', '.join(item.tags))}\n"
+              f"  description {f'{len(u.description)} characters' if u.description is not None else 'unchanged' if item else 'none'}\n"
+              f"  preview     {u.preview or ('unchanged' if item else 'none')}\n"
+              f"  changes     {u.changes or 'none'}")
+        if a.dry_run:
+            print("dry run: nothing was sent")
+            return 0
+        if not a.yes:
+            if not sys.stdin.isatty():
+                raise SettingsError("nobody to ask: add --yes to publish without a question")
+            if input("publish? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("not published")
+                return 1
+
+        def created(id):
+            print(f"created item {id}")
+            (mod.folder / "meta.cpp").write_text(meta_cpp(id, u.title), "utf-8", newline="")
+            if c.path:
+                c.save_id(id)
+                print(f"saved the id in {c.path}")
+        last = [""]
+
+        def progress(stage, done, total):
+            text = stage + (f" {100 * done // total}%" if total else "")
+            if text != last[0] and (sys.stdout.isatty() or stage != last[0].split(" ")[0]):
+                last[0] = text
+                print(f"\r{text:<40}", end="" if sys.stdout.isatty() else "\n", flush=True)
+        id, legal = publish(steam, mod, u, item, created=created, progress=progress)
+    print(f"\r{'published':<40}\n{Item(id).url}")
+    if legal:
+        print(f"the item stays hidden until you accept the Workshop agreement: {LEGAL}")
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="bispub", description="Check DayZ mods and publish them to the Steam Workshop.")
+    sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    q = sub.add_parser("check", help="look for problems in a mod folder")
+    q.add_argument("mod", nargs="?", help=f"the mod folder (default: from {config.NAME}, else this folder)")
+    q.set_defaults(run=cmd_check)
+    q = sub.add_parser("list", help="list your Workshop items")
+    q.set_defaults(run=cmd_list)
+    q = sub.add_parser("info", help="show a Workshop item, and whether a mod folder is that version")
+    q.add_argument("item", help="Workshop id, or a mod folder with a meta.cpp")
+    q.set_defaults(run=cmd_info)
+    q = sub.add_parser("publish", help="create or update a Workshop item",
+                       description="Create or update a Workshop item. On an update, everything you do not name stays as it is.")
+    q.add_argument("mod", nargs="?", help=f"the mod folder (default: from {config.NAME})")
+    q.add_argument("--id", type=int, help="the item to update (default: from the config, else from the mod's meta.cpp)")
+    q.add_argument("--new", action="store_true", help="make a new item even if there is an id")
+    q.add_argument("--title", help="default for a new item: the name in mod.cpp")
+    q.add_argument("--description", metavar="TEXT")
+    q.add_argument("--description-file", metavar="FILE")
+    q.add_argument("--preview", metavar="IMAGE")
+    q.add_argument("--tag", action="append", metavar="TAG", help=f"repeatable: {', '.join(TAGS)}")
+    q.add_argument("--visibility", choices=VISIBILITY, help="default for a new item: private")
+    q.add_argument("--changes", metavar="TEXT", help="change notes")
+    q.add_argument("--changes-file", metavar="FILE")
+    q.add_argument("--config", metavar="FILE", help=f"default: the nearest {config.NAME}")
+    q.add_argument("--dry-run", action="store_true", help="show what would be done")
+    q.add_argument("-y", "--yes", action="store_true", help="do not ask before publishing")
+    q.set_defaults(run=cmd_publish)
+    return p
+
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    a = parser().parse_args(argv)
+    try:
+        return a.run(a)
+    except (SettingsError, SteamError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("\nstopped", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,121 @@
+import pytest
+
+from bispub import cli, config
+from bispub.mod import Mod
+from bispub.publish import Settings, SettingsError, plan, publish
+from bispub.steam import Item, SteamError
+
+
+class FakeSteam:
+    def __init__(self, item=None, fail=False):
+        self.user, self.stored, self.fail, self.created, self.sent = 7, item, fail, 0, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def item(self, id):
+        return self.stored if self.stored and self.stored.id == id else None
+
+    def create(self):
+        self.created += 1
+        return 555, False
+
+    def submit(self, id, u, progress):
+        progress("uploading content", 1, 2)
+        if self.fail:
+            raise SteamError("no connection", 3)
+        self.files = {p.relative_to(u.content).as_posix(): p.read_bytes() for p in u.content.rglob("*") if p.is_file()}
+        self.sent = id, u
+        return False
+
+
+@pytest.fixture
+def steam(monkeypatch):
+    s = FakeSteam()
+    monkeypatch.setattr(cli, "Steam", lambda: s)
+    return s
+
+
+ITEM = dict(title="Old", owner=7, tags=["Mod", "Weapon"], visibility="public")
+
+
+def test_new_item_is_private_and_knows_its_id(folder, steam):
+    before = sorted(p.name for p in folder.parent.iterdir())
+    assert cli.main(["publish", str(folder), "--yes", "--tag", "terrain"]) == 0
+    id, u = steam.sent
+    assert (id, u.title, u.visibility, u.tags) == (555, "Test mod", "private", ["Mod", "Terrain"])
+    assert b"publishedid = 555;" in steam.files["meta.cpp"]
+    assert steam.files["Addons/a.pbo"] == (folder / "Addons" / "a.pbo").read_bytes()
+    assert sorted(p.name for p in folder.parent.iterdir()) == before          # nothing left behind
+    assert cli.main(["publish", str(folder), "--yes"]) == 2                   # now an update of 555, which the fake lacks
+    assert steam.created == 1
+
+
+def test_update_leaves_the_rest_alone(folder, steam):
+    steam.stored = Item(9, **ITEM)
+    assert cli.main(["publish", str(folder), "--id", "9", "--yes", "--changes", "fixes"]) == 0
+    id, u = steam.sent
+    assert id == 9 and u.changes == "fixes" and not steam.created
+    assert u.title is u.description is u.preview is u.tags is u.visibility is None
+    assert b'name = "Old";' in steam.files["meta.cpp"]
+    assert "bis_signature" in u.drop_keys and "bis_website" not in u.drop_keys
+
+
+def test_id_survives_a_failed_upload(folder, steam, tmp_path):
+    steam.fail = True
+    cfg = tmp_path / "bispub.toml"
+    cfg.write_text('# mine\n[publish]\nmod = "@Test"  # here\ntags = ["Sound"]\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 2
+    assert cfg.read_text() == '# mine\n[publish]\nid = 555\nmod = "@Test"  # here\ntags = ["Sound"]\n'
+    assert config.load(cfg).settings.id == 555
+
+
+def test_dry_run_and_problems_send_nothing(folder, steam):
+    assert cli.main(["publish", str(folder), "--dry-run"]) == 0
+    (folder / "me.biprivatekey").write_bytes(b"x")
+    assert cli.main(["publish", str(folder), "--yes"]) == 1
+    assert steam.sent is None and not steam.created and not (folder / "meta.cpp").exists()
+
+
+def test_asks_first(folder, steam, monkeypatch):
+    assert cli.main(["publish", str(folder)]) == 2                            # no terminal to ask on
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert cli.main(["publish", str(folder)]) == 1
+    assert steam.sent is None and not steam.created
+
+
+def test_review_tags(folder):
+    (folder / "tool.py").write_text("")
+    u = plan(Mod(folder), Settings(tags=["Sound", "Props", "Weapon", "Vehicle", "Economy"]), None)
+    assert u.tags[-2:] == ["Content Review", "Tag Review"]
+    assert plan(Mod(folder), Settings(), Item(9, **ITEM)).tags == ["Mod", "Weapon", "Content Review"]
+
+
+@pytest.mark.parametrize("bad", [dict(title="x" * 128), dict(title=" "), dict(description="é" * 4000), dict(tags=["Guns"]),
+                                 dict(visibility="secret"), dict(links={"myspace": "x"})])
+def test_bad_settings(folder, bad):
+    with pytest.raises(SettingsError):
+        plan(Mod(folder), Settings(**bad), None)
+
+
+def test_big_preview_is_shrunk(folder, tmp_path):
+    import os
+    Image = pytest.importorskip("PIL.Image")
+    big = tmp_path / "big.png"
+    Image.frombytes("RGB", (1200, 1200), os.urandom(1200 * 1200 * 3)).save(big)
+    seen = []
+    s = FakeSteam()
+    s.submit = lambda id, u, progress: seen.append((u.preview.suffix, u.preview.stat().st_size)) or False
+    publish(s, Mod(folder), plan(Mod(folder), Settings(preview=big), None), None)
+    assert seen[0][0] == ".jpg" and seen[0][1] < 1_000_000
+
+
+@pytest.mark.parametrize("text", ["[publish]\nnmae = 'x'", "[publish]\nid = '5'", "[build]\nx = 1", "[publish]\ntags = [1]", "["])
+def test_bad_config(tmp_path, text):
+    (tmp_path / "bispub.toml").write_text(text)
+    with pytest.raises(SettingsError):
+        config.load(tmp_path / "bispub.toml")
