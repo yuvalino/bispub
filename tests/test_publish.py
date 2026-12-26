@@ -119,3 +119,31 @@ def test_bad_config(tmp_path, text):
     (tmp_path / "bispub.toml").write_text(text)
     with pytest.raises(SettingsError):
         config.load(tmp_path / "bispub.toml")
+
+
+def test_init_then_publish(folder, steam, tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    monkeypatch.chdir(src)
+    assert cli.main(["init"]) == 2                                            # no mod named
+    (src / "bisbox.toml").write_text('[build]\nmod = "../@Test"\n')
+    assert cli.main(["init"]) == 0
+    assert cli.main(["init"]) == 2                                            # never overwrites
+    assert cli.main(["check"]) == 0
+    assert cli.main(["publish", "--yes"]) == 0
+    id, u = steam.sent
+    assert (id, u.title, u.visibility, u.tags) == (555, "Test mod", "private", ["Mod"])
+    assert config.load(src / "bispub.toml").settings.id == 555
+
+
+def test_init_takes_over_an_item(folder, steam, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    steam.stored = Item(9, title='My "old" \\ mod é', owner=7, tags=["Mod", "Weapon", "Content Review"], visibility="public")
+    assert cli.main(["init", str(folder), "--id", "8"]) == 2                  # no such item
+    assert not (tmp_path / "bispub.toml").exists()
+    assert cli.main(["init", str(folder), "--id", "9"]) == 0
+    s = config.load(tmp_path / "bispub.toml").settings
+    assert (s.id, s.title, s.tags, s.visibility) == (9, steam.stored.title, ["Weapon"], "public")
+    assert cli.main(["info"]) == 0
+    assert cli.main(["publish", "--yes"]) == 0
+    assert steam.sent[0] == 9 and not steam.created and steam.sent[1].visibility == "public"

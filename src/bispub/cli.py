@@ -32,8 +32,31 @@ def show(item: Item) -> None:
         print(f"  {k:<16}{v}")
 
 
+def cmd_init(a) -> int:
+    path = Path.cwd() / config.NAME
+    if path.exists():
+        raise SettingsError(f"{path} already exists")
+    folder = Path(a.mod) if a.mod else config.bisbox_mod(Path.cwd())
+    if folder is None:
+        raise SettingsError("name the mod folder: bispub init P:/@MyMod")
+    if not folder.is_dir():
+        raise SettingsError(f"no such mod folder: {folder}")
+    mod, item = Mod(folder), None
+    if id := a.id or mod.published_id:
+        with Steam() as steam:
+            item = steam.item(id)
+        if item is None:
+            raise SteamError(f"item {id} does not exist, or you may not see it")
+    text = config.template(folder.as_posix(), mod.name or folder.resolve().name.lstrip("@"), item)
+    with open(path, "x", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print(f"wrote {path}\n" + (f"it updates {item.title} ({item.id})" if item else "it makes a new private item"))
+    return 0
+
+
 def cmd_check(a) -> int:
     c = config.load(config.find(Path.cwd()) if not a.mod else None)
+    c.settings.check()
     return 0 if report(Mod(a.mod or c.mod or ".")) else 1
 
 
@@ -45,10 +68,17 @@ def cmd_list(a) -> int:
 
 
 def cmd_info(a) -> int:
-    mod = None if a.item.isdigit() else Mod(a.item)
-    id = int(a.item) if mod is None else mod.published_id
+    if a.item:
+        mod = None if a.item.isdigit() else Mod(a.item)
+        id = int(a.item) if mod is None else mod.published_id
+    else:
+        c = config.load(config.find(Path.cwd()))
+        if not c.mod:
+            raise SettingsError(f"name an item or a mod folder, or set mod in {config.NAME}")
+        mod = Mod(c.mod)
+        id = c.settings.id or mod.published_id
     if not id:
-        raise SettingsError(f"{a.item} has no Workshop id in its meta.cpp")
+        raise SettingsError(f"{mod.folder} has no Workshop id yet")
     with Steam() as steam:
         item = steam.item(id)
     if item is None:
@@ -68,7 +98,7 @@ def cmd_publish(a) -> int:
     s = c.settings
     folder = a.mod or c.mod
     if not folder:
-        raise SettingsError(f"name the mod folder, or set mod in {config.NAME}")
+        raise SettingsError(f"no mod to publish: make a {config.NAME} with `bispub init`")
     mod = Mod(folder)
     for name in ("id", "title", "description", "visibility"):
         if getattr(a, name) is not None:
@@ -134,16 +164,21 @@ def cmd_publish(a) -> int:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bispub", description="Check DayZ mods and publish them to the Steam Workshop.")
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    q = sub.add_parser("init", help=f"write a {config.NAME} for a mod in this folder")
+    q.add_argument("mod", nargs="?", help="the mod folder (default: from bisbox.toml)")
+    q.add_argument("--id", type=int, help="an existing item to take over (default: from the mod's meta.cpp)")
+    q.set_defaults(run=cmd_init)
     q = sub.add_parser("check", help="look for problems in a mod folder")
     q.add_argument("mod", nargs="?", help=f"the mod folder (default: from {config.NAME}, else this folder)")
     q.set_defaults(run=cmd_check)
     q = sub.add_parser("list", help="list your Workshop items")
     q.set_defaults(run=cmd_list)
     q = sub.add_parser("info", help="show a Workshop item, and whether a mod folder is that version")
-    q.add_argument("item", help="Workshop id, or a mod folder with a meta.cpp")
+    q.add_argument("item", nargs="?", help=f"Workshop id, or a mod folder with a meta.cpp (default: from {config.NAME})")
     q.set_defaults(run=cmd_info)
     q = sub.add_parser("publish", help="create or update a Workshop item",
-                       description="Create or update a Workshop item. On an update, everything you do not name stays as it is.")
+                       description=f"Create or update the Workshop item that {config.NAME} describes. Options win over the file; "
+                                   "on an update, everything set in neither stays as it is.")
     q.add_argument("mod", nargs="?", help=f"the mod folder (default: from {config.NAME})")
     q.add_argument("--id", type=int, help="the item to update (default: from the config, else from the mod's meta.cpp)")
     q.add_argument("--new", action="store_true", help="make a new item even if there is an id")

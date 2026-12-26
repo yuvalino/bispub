@@ -1,12 +1,14 @@
 """``bispub.toml``: what to publish and how, kept next to the mod's sources."""
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .publish import Settings, SettingsError
+from .publish import TAGS, Settings, SettingsError
+from .steam import Item
 
 NAME = "bispub.toml"
 TYPES = {"mod": str, "id": int, "title": str, "description": str, "description_file": str, "preview": str, "tags": list,
@@ -66,6 +68,34 @@ def load(path: Path | None) -> Config:
     return Config(path, here / t["mod"] if "mod" in t else None,
                   Settings(t.get("id", 0), t.get("title"), text, here / t["preview"] if "preview" in t else None,
                            t.get("tags"), t.get("visibility"), "", t.get("links", {})))
+
+
+def bisbox_mod(folder: Path) -> Path | None:
+    """The mod folder that a bisbox.toml in ``folder`` builds to."""
+    try:
+        with open(folder / "bisbox.toml", "rb") as f:
+            mod = tomllib.load(f).get("build", {}).get("mod")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return folder / mod if isinstance(mod, str) else None
+
+
+def template(mod: str, title: str, item: Item | None) -> str:
+    """The text of a new bispub.toml.  An existing item's settings are taken over, so that publishing changes none of them."""
+    q = lambda v: json.dumps(v, ensure_ascii=False)
+    tags = [t for t in item.tags if t in TAGS] if item else []
+    return f"""# Workshop settings for bispub.  Publish with:  bispub publish --changes "What is new"
+
+[publish]
+{f"id = {item.id}{chr(10)}" if item else ""}mod = {q(mod)}
+title = {q(item.title if item else title)}
+visibility = {q(item.visibility if item else "private")}  # public, friends, private, unlisted
+# {", ".join(TAGS)}
+tags = {q(tags)}
+# preview = "preview.jpg"
+# description_file = "workshop.txt"
+# links = {{ website = "https://example.com" }}
+"""
 
 
 def read_text(path: Path) -> str:

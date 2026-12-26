@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon.png" />
+  <img alt="bispub" src="docs/images/icon.png" width="96" height="96" />
+</picture>
+
 # bispub
 
 **Publish DayZ mods to the Steam Workshop from the command line - checked before they go out.**
@@ -7,17 +12,19 @@
 Does the job of the DayZ Tools Publisher without the window, so a script can do it too.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](pyproject.toml)
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6.svg)](#install)
 
-[bisbox](https://github.com/yuvalino/bisbox) ·
-[terrainbuilder](https://github.com/yuvalino/terrainbuilder) ·
-[navmeshgenerator](https://github.com/yuvalino/navmeshgenerator)
+[Install](#install) ·
+[bispub.toml](#bispubtoml) ·
+[Commands](#commands) ·
+[bisbox](https://github.com/yuvalino/bisbox)
 
 </div>
 
 ```
-bispub check P:\@MyMod
-bispub publish P:\@MyMod --tag Terrain --changes "First version"
+bispub init P:\@MyMod                       # once: writes bispub.toml
+bispub publish --changes "First version"
 ```
 
 ## Install
@@ -30,21 +37,50 @@ uv pip install -e .
 
 `.[image]` adds Pillow, which shrinks preview images that are over Steam's limit of 1 MB.
 
+## bispub.toml
+
+Everything about the Workshop item is in one file, kept next to the mod's sources. `bispub init` writes it: for a new mod
+with sensible defaults, for one that is already on the Workshop with the item's current title, tags and visibility. In a
+folder with a `bisbox.toml` it finds the mod by itself.
+
+```toml
+[publish]
+id = 1234567890                     # written by bispub for a new item
+mod = "P:/@MyMod"
+title = "My mod"
+visibility = "private"              # public, friends, private, unlisted
+tags = ["Terrain", "Environment"]
+preview = "preview.jpg"
+description_file = "workshop.txt"   # or description = "..."
+links = { website = "https://example.com", youtube = "" }
+```
+
+Only `mod` is required. Paths are relative to the file. What the file sets is sent with every update, so change it there
+and not on the Workshop page; what it leaves out stays as it is.
+
+Tags: Animation, Character, Economy, Environment, Equipment, Mechanics, Props, Server, Sound, Terrain, Vehicle, Weapon.
+
 ## Commands
+
+Run them in the folder of the `bispub.toml`, or below it.
 
 | Command | What it does |
 |---|---|
-| `bispub check [mod]` | Look for problems in a mod folder |
-| `bispub publish [mod]` | Create or update a Workshop item |
+| `bispub init [mod]` | Write a `bispub.toml`; `--id` takes over an existing item |
+| `bispub check` | Look for problems in the mod |
+| `bispub publish` | Create or update the Workshop item |
+| `bispub info` | Show the item, and whether the mod folder is that version |
 | `bispub list` | List your Workshop items |
-| `bispub info id\|mod` | Show an item, and whether a mod folder is that version |
 
-`publish` shows what it is about to do and asks. `--dry-run` stops there, `--yes` does not ask.
+`publish` shows what it is about to do and asks. `--dry-run` stops there, `--yes` does not ask. `--changes` and
+`--changes-file` give the change notes.
 
-* A **new item** is private until you say otherwise, with `--visibility public`. Its id is written to the mod's `meta.cpp`,
-  and to `bispub.toml` if there is one, so the next `publish` updates the same item.
-* An **update** changes the content and only what you name. Title, description, preview, tags and visibility stay as they are.
+* A **new item** is private until the file says otherwise. Its id is written to `bispub.toml` and the mod's `meta.cpp`
+  before the upload, so the next `publish` updates the same item.
 * The mod folder is not touched otherwise: the upload is made from a temporary folder of hard links.
+
+For a one-off without a file, `check`, `info` and `publish` also take a mod folder, and `publish` has an option for most
+settings (`bispub publish --help`). Options win over the file.
 
 ## Checks
 
@@ -57,26 +93,6 @@ These stop a publish:
 
 These are only reported: unsigned PBOs, a signature without its `.bikey`, PBOs outside `Addons`, no name in `mod.cpp`, and
 files such as `.exe` and `.py` that send an item to content review.
-
-## Configuration
-
-Keep a `bispub.toml` next to the mod's sources, and `bispub publish` needs nothing else. Paths are relative to the file.
-
-```toml
-[publish]
-mod = "P:/@MyMod"
-id = 1234567890                     # written by bispub for a new item
-title = "My mod"                    # default: the name in mod.cpp
-description_file = "workshop.txt"   # or description = "..."
-preview = "preview.jpg"
-tags = ["Terrain", "Environment"]
-visibility = "public"               # public, friends, private, unlisted
-links = { website = "https://example.com", youtube = "" }
-```
-
-What the file sets is sent with every update. Options on the command line win over it.
-
-Tags: Animation, Character, Economy, Environment, Equipment, Mechanics, Props, Server, Sound, Terrain, Vehicle, Weapon.
 
 ## Tests
 
