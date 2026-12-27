@@ -27,7 +27,8 @@ def report(mod: Mod) -> bool:
 
 def show(item: Item) -> None:
     print(f"{item.title}\n  id          {item.id}\n  page        {item.url}\n  visibility  {item.visibility}\n"
-          f"  updated     {time.strftime('%Y-%m-%d %H:%M', time.localtime(item.updated))}\n  tags        {', '.join(item.tags)}")
+          f"  updated     {time.strftime('%Y-%m-%d %H:%M', time.localtime(item.updated))}\n  tags        {', '.join(item.tags)}\n"
+          f"  screenshots {len(item.screenshots)}")
     for k, v in sorted(item.keys):
         print(f"  {k:<16}{v}")
 
@@ -92,6 +93,13 @@ def cmd_info(a) -> int:
     return 0
 
 
+def shots(u, item) -> str:
+    if u.screenshots is None:
+        return f"{len(item.screenshots)} (unchanged)" if item else "none"
+    names = ", ".join(p.name for p in u.screenshots) or "none"
+    return names + (f" (in place of {len(u.replaces)})" if u.replaces else "")
+
+
 def cmd_publish(a) -> int:
     path = Path(a.config) if a.config else config.find(Path(a.mod) if a.mod else Path.cwd())
     c = config.load(path)
@@ -107,6 +115,8 @@ def cmd_publish(a) -> int:
         s.description = config.read_text(Path(a.description_file))
     if a.preview:
         s.preview = Path(a.preview)
+    if a.screenshot:
+        s.screenshots = [Path(p) for p in a.screenshot]
     if a.tag:
         s.tags = a.tag
     s.changes = config.read_text(Path(a.changes_file)) if a.changes_file else a.changes or ""
@@ -130,6 +140,7 @@ def cmd_publish(a) -> int:
               f"  tags        {kept(', '.join(u.tags) if u.tags is not None else None, item and ', '.join(item.tags))}\n"
               f"  description {f'{len(u.description)} characters' if u.description is not None else 'unchanged' if item else 'none'}\n"
               f"  preview     {u.preview or ('unchanged' if item else 'none')}\n"
+              f"  screenshots {shots(u, item)}\n"
               f"  changes     {u.changes or 'none'}")
         if a.dry_run:
             print("dry run: nothing was sent")
@@ -186,6 +197,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--description", metavar="TEXT")
     q.add_argument("--description-file", metavar="FILE")
     q.add_argument("--preview", metavar="IMAGE")
+    q.add_argument("--screenshot", action="append", metavar="IMAGE", help="repeatable: the page's pictures, in this order")
     q.add_argument("--tag", action="append", metavar="TAG", help=f"repeatable: {', '.join(TAGS)}")
     q.add_argument("--visibility", choices=VISIBILITY, help="default for a new item: private")
     q.add_argument("--changes", metavar="TEXT", help="change notes")

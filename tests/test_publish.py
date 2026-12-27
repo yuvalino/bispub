@@ -114,7 +114,34 @@ def test_big_preview_is_shrunk(folder, tmp_path):
     assert seen[0][0] == ".jpg" and seen[0][1] < 1_000_000
 
 
-@pytest.mark.parametrize("text", ["[publish]\nnmae = 'x'", "[publish]\nid = '5'", "[build]\nx = 1", "[publish]\ntags = [1]", "["])
+def test_screenshots_keep_the_order_of_the_file(folder, steam, tmp_path, capsys):
+    for n in ("c", "a", "b"):
+        (tmp_path / f"{n}.jpg").write_bytes(b"jpeg " + n.encode())
+    cfg = tmp_path / "bispub.toml"
+    cfg.write_text('[publish]\nmod = "@Test"\nscreenshots = ["c.jpg", "a.jpg", "b.jpg"]\n')
+    assert [p.name for p in config.load(cfg).settings.screenshots] == ["c.jpg", "a.jpg", "b.jpg"]
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    u = steam.sent[1]
+    assert [p.name for p in u.screenshots] == ["c.jpg", "a.jpg", "b.jpg"] and u.replaces == []
+    assert all(p.is_absolute() for p in u.screenshots)
+    # an update takes the old pictures away, and leaves what is not a picture (the fake's item has a video at 1)
+    steam.stored = Item(555, **ITEM, screenshots=[0, 2, 3])
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].replaces == [0, 2, 3] and "in place of 3" in capsys.readouterr().out
+    cfg.write_text('[publish]\nid = 555\nmod = "@Test"\nscreenshots = []\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].screenshots == [] and steam.sent[1].replaces == [0, 2, 3]
+    cfg.write_text('[publish]\nid = 555\nmod = "@Test"\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].screenshots is None and steam.sent[1].replaces == []                 # not named: left alone
+    assert cli.main(["publish", "--config", str(cfg), "--yes", "--screenshot", str(tmp_path / "b.jpg")]) == 0
+    assert [p.name for p in steam.sent[1].screenshots] == ["b.jpg"]
+    cfg.write_text('[publish]\nid = 555\nmod = "@Test"\nscreenshots = ["missing.jpg"]\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 2
+
+
+@pytest.mark.parametrize("text", ["[publish]\nnmae = 'x'", "[publish]\nid = '5'", "[build]\nx = 1", "[publish]\ntags = [1]", "[",
+                                  "[publish]\nscreenshots = 'a.jpg'", "[publish]\nscreenshots = [1]"])
 def test_bad_config(tmp_path, text):
     (tmp_path / "bispub.toml").write_text(text)
     with pytest.raises(SettingsError):

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +32,7 @@ class Settings:
     tags: list[str] | None = None
     visibility: str | None = None
     changes: str = ""
+    screenshots: list[Path] | None = None       # the page's pictures in this order; [] takes them all away
     links: dict[str, str] = field(default_factory=dict)
 
     def check(self) -> None:
@@ -54,6 +55,9 @@ class Settings:
                 raise SettingsError(f"unknown link {k!r}: use some of {', '.join(LINKS)}")
         if self.preview is not None and not Path(self.preview).is_file():
             raise SettingsError(f"no such preview image: {self.preview}")
+        for p in self.screenshots or ():
+            if not Path(p).is_file():
+                raise SettingsError(f"no such screenshot: {p}")
 
 
 def plan(mod: Mod, s: Settings, item: Item | None) -> Update:
@@ -61,6 +65,8 @@ def plan(mod: Mod, s: Settings, item: Item | None) -> Update:
     s.check()
     u = Update(title=s.title.strip() if s.title else None, description=s.description, visibility=s.visibility,
                changes=s.changes, preview=s.preview)
+    if s.screenshots is not None:
+        u.screenshots, u.replaces = [Path(p) for p in s.screenshots], list(item.screenshots) if item else []
     if item is None:
         u.title = u.title or mod.name or mod.folder.resolve().name.lstrip("@")
         u.visibility = u.visibility or "private"
@@ -140,7 +146,10 @@ def publish(steam, mod: Mod, u: Update, item: Item | None, *, created=lambda id:
 
     ``created`` is called with the id of a new item before anything is uploaded, so that it is not lost if that fails.
     """
-    with preview_file(u.preview) as preview:
+    with ExitStack() as images:
+        preview = images.enter_context(preview_file(u.preview))
+        if u.screenshots is not None:
+            u.screenshots = [images.enter_context(preview_file(p)) for p in u.screenshots]
         legal = False
         if item is None:
             id, legal = steam.create()

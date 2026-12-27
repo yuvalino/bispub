@@ -51,11 +51,15 @@ title = "My mod"
 visibility = "private"              # public, friends, private, unlisted
 tags = ["Terrain", "Environment"]
 preview = "preview.jpg"
+screenshots = ["shots/harbour.jpg", "shots/castle.jpg"]
 description_file = "workshop.txt"   # or description = "..."
 links = { website = "https://example.com", youtube = "" }
 ```
 
-Only `mod` is required. Paths are relative to the file. What the file sets is sent with every update, so change it there
+Only `mod` is required. Paths are relative to the file. `screenshots` are the pictures on the item's page: they are shown in
+the order of the list, and every publish puts this list in place of the pictures that are there (videos stay). Leave the
+key out to leave the page's pictures alone; `[]` takes them all away.
+ What the file sets is sent with every update, so change it there
 and not on the Workshop page; what it leaves out stays as it is.
 
 Tags: Animation, Character, Economy, Environment, Equipment, Mechanics, Props, Server, Sound, Terrain, Vehicle, Weapon.

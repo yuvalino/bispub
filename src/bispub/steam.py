@@ -11,7 +11,8 @@ from pathlib import Path
 APP = 221100
 VISIBILITY = ("public", "friends", "private", "unlisted")
 LEGAL = "https://steamcommunity.com/sharedfiles/workshoplegalagreement"
-STAGES = {1: "preparing", 2: "preparing content", 3: "uploading content", 4: "uploading preview", 5: "committing"}
+STAGES = {1: "preparing", 2: "preparing content", 3: "uploading content", 4: "uploading images", 5: "committing"}
+IMAGE = 0                                   # EItemPreviewType: a picture, not a video
 ERRORS = {
     2: "Steam gave no reason", 3: "no connection to Steam", 8: "Steam refused one of the values",
     9: "the item does not exist or its files are gone", 10: "Steam is busy, try again", 15: "you may not change this item",
@@ -40,6 +41,7 @@ class Item:
     visibility: str = ""
     updated: int = 0
     size: int = 0
+    screenshots: list[int] = field(default_factory=list)      # where the pictures stand among the page's extra previews
 
     @property
     def url(self) -> str:
@@ -53,6 +55,8 @@ class Update:
     title: str | None = None
     description: str | None = None
     preview: Path | None = None
+    screenshots: list[Path] | None = None       # the page's pictures, in this order, in place of the ones in ``replaces``
+    replaces: list[int] = field(default_factory=list)
     tags: list[str] | None = None
     visibility: str | None = None
     changes: str = ""
@@ -169,7 +173,7 @@ class Steam:
 
     def _read(self, query: int) -> tuple[list[Item], int]:
         try:
-            for what in ("KeyValueTags", "Metadata"):
+            for what in ("KeyValueTags", "Metadata", "AdditionalPreviews"):
                 self._u("SetReturn" + what, B, U64, B, a=(query, True))
             done = self._wait(self._u("SendQueryUGCRequest", U64, U64, a=(query,)), _Queried)
             self._check(done.result, "reading the Workshop")
@@ -184,9 +188,15 @@ class Steam:
                     k, v = C.create_string_buffer(256), C.create_string_buffer(256)
                     self._u("GetQueryUGCKeyValueTag", B, U64, U32, U32, P, U32, P, U32, a=(query, i, j, k, 256, v, 256))
                     keys.append((k.value.decode("utf-8", "replace"), v.value.decode("utf-8", "replace")))
+                shots = []
+                for j in range(self._u("GetQueryUGCNumAdditionalPreviews", U32, U64, U32, a=(query, i))):
+                    url, name, kind = C.create_string_buffer(1024), C.create_string_buffer(260), I32(-1)
+                    if self._u("GetQueryUGCAdditionalPreview", B, U64, U32, U32, P, U32, P, U32, P,
+                               a=(query, i, j, url, 1024, name, 260, C.byref(kind))) and kind.value == IMAGE:
+                        shots.append(j)
                 vis = VISIBILITY[d.visibility] if 0 <= d.visibility < 4 else str(d.visibility)
                 out.append(Item(d.id, d.title.decode("utf-8", "replace"), d.owner, [t for t in d.tags.decode().split(",") if t],
-                                keys, vis, d.updated, d.size))
+                                keys, vis, d.updated, d.size, shots))
             return out, done.total
         finally:
             self._u("ReleaseQueryUGCRequest", B, U64, a=(query,))
@@ -232,6 +242,11 @@ class Steam:
             put("SetItemDescription", S, a=(text(u.description),))
         if u.preview is not None:
             put("SetItemPreview", S, a=(text(str(u.preview)),))
+        if u.screenshots is not None:
+            for index in sorted(u.replaces, reverse=True):        # from the back, so that the places before stay as they are
+                put("RemoveItemPreview", U32, a=(index,))
+            for p in u.screenshots:
+                put("AddItemPreviewFile", S, I32, a=(text(str(p)), IMAGE))
         if u.tags is not None:
             array = (S * len(u.tags))(*map(text, u.tags))
             put("SetItemTags", P, a=(C.byref(_Strings(array, len(u.tags))),))
