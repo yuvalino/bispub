@@ -11,8 +11,8 @@ from .publish import TAGS, Settings, SettingsError
 from .steam import Item
 
 NAME = "bispub.toml"
-TYPES = {"mod": str, "id": int, "title": str, "description": str, "description_file": str, "preview": str, "screenshots": list, "tags": list,
-         "visibility": str, "links": dict}
+TYPES = {"mod": str, "id": int, "title": str, "description": str, "description_file": str, "preview": str, "screenshots": list, "videos": list,
+         "tags": list, "visibility": str, "links": dict}
 
 
 @dataclass
@@ -57,7 +57,7 @@ def load(path: Path | None) -> Config:
     for k, v in t.items():
         if k not in TYPES:
             raise SettingsError(f"{path}: unknown key {k!r}")
-        if type(v) is not TYPES[k] or (k in ("tags", "screenshots") and not all(isinstance(x, str) for x in v)):
+        if type(v) is not TYPES[k] or (k in ("tags", "screenshots", "videos") and not all(isinstance(x, str) for x in v)):
             raise SettingsError(f"{path}: {k} must be a {TYPES[k].__name__}")
     here = path.absolute().parent
     if "description" in t and "description_file" in t:
@@ -68,7 +68,8 @@ def load(path: Path | None) -> Config:
     return Config(path, here / t["mod"] if "mod" in t else None,
                   Settings(t.get("id", 0), t.get("title"), text, here / t["preview"] if "preview" in t else None,
                            t.get("tags"), t.get("visibility"), "",
-                           [here / p for p in t["screenshots"]] if "screenshots" in t else None, t.get("links", {})))
+                           [here / p for p in t["screenshots"]] if "screenshots" in t else None, t.get("links", {}),
+                           t.get("videos")))
 
 
 def bisbox_mod(folder: Path) -> Path | None:
@@ -95,6 +96,7 @@ visibility = {q(item.visibility if item else "private")}  # public, friends, pri
 tags = {q(tags)}
 # preview = "preview.jpg"
 # screenshots = ["shots/harbour.jpg", "shots/castle.jpg"]      # the page shows them in this order
+# videos = ["https://youtu.be/xxxxxxxxxxx"]                    # YouTube videos, shown before the pictures
 # description_file = "workshop.txt"
 # links = {{ website = "https://example.com" }}
 """

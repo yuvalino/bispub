@@ -12,7 +12,7 @@ APP = 221100
 VISIBILITY = ("public", "friends", "private", "unlisted")
 LEGAL = "https://steamcommunity.com/sharedfiles/workshoplegalagreement"
 STAGES = {1: "preparing", 2: "preparing content", 3: "uploading content", 4: "uploading images", 5: "committing"}
-IMAGE = 0                                   # EItemPreviewType: a picture, not a video
+IMAGE, VIDEO = 0, 1                         # EItemPreviewType: a picture, a YouTube video
 ERRORS = {
     2: "Steam gave no reason", 3: "no connection to Steam", 8: "Steam refused one of the values",
     9: "the item does not exist or its files are gone", 10: "Steam is busy, try again", 15: "you may not change this item",
@@ -42,6 +42,7 @@ class Item:
     updated: int = 0
     size: int = 0
     screenshots: list[int] = field(default_factory=list)      # where the pictures stand among the page's extra previews
+    videos: dict[int, str] = field(default_factory=dict)      # where the YouTube videos stand there, and their ids
 
     @property
     def url(self) -> str:
@@ -57,6 +58,8 @@ class Update:
     preview: Path | None = None
     screenshots: list[Path] | None = None       # the page's pictures, in this order, in place of the ones in ``replaces``
     replaces: list[int] = field(default_factory=list)
+    videos: list[str] | None = None             # the page's YouTube videos, by id, in place of the ones in ``drops``
+    drops: list[int] = field(default_factory=list)
     tags: list[str] | None = None
     visibility: str | None = None
     changes: str = ""
@@ -188,15 +191,19 @@ class Steam:
                     k, v = C.create_string_buffer(256), C.create_string_buffer(256)
                     self._u("GetQueryUGCKeyValueTag", B, U64, U32, U32, P, U32, P, U32, a=(query, i, j, k, 256, v, 256))
                     keys.append((k.value.decode("utf-8", "replace"), v.value.decode("utf-8", "replace")))
-                shots = []
+                shots, videos = [], {}
                 for j in range(self._u("GetQueryUGCNumAdditionalPreviews", U32, U64, U32, a=(query, i))):
                     url, name, kind = C.create_string_buffer(1024), C.create_string_buffer(260), I32(-1)
-                    if self._u("GetQueryUGCAdditionalPreview", B, U64, U32, U32, P, U32, P, U32, P,
-                               a=(query, i, j, url, 1024, name, 260, C.byref(kind))) and kind.value == IMAGE:
+                    if not self._u("GetQueryUGCAdditionalPreview", B, U64, U32, U32, P, U32, P, U32, P,
+                                   a=(query, i, j, url, 1024, name, 260, C.byref(kind))):
+                        continue
+                    if kind.value == IMAGE:
                         shots.append(j)
+                    elif kind.value == VIDEO:                   # for a video, the place of the address holds its id
+                        videos[j] = url.value.decode("utf-8", "replace")
                 vis = VISIBILITY[d.visibility] if 0 <= d.visibility < 4 else str(d.visibility)
                 out.append(Item(d.id, d.title.decode("utf-8", "replace"), d.owner, [t for t in d.tags.decode().split(",") if t],
-                                keys, vis, d.updated, d.size, shots))
+                                keys, vis, d.updated, d.size, shots, videos))
             return out, done.total
         finally:
             self._u("ReleaseQueryUGCRequest", B, U64, a=(query,))
@@ -242,11 +249,13 @@ class Steam:
             put("SetItemDescription", S, a=(text(u.description),))
         if u.preview is not None:
             put("SetItemPreview", S, a=(text(str(u.preview)),))
-        if u.screenshots is not None:
-            for index in sorted(u.replaces, reverse=True):        # from the back, so that the places before stay as they are
-                put("RemoveItemPreview", U32, a=(index,))
-            for p in u.screenshots:
-                put("AddItemPreviewFile", S, I32, a=(text(str(p)), IMAGE))
+        gone = (u.replaces if u.screenshots is not None else []) + (u.drops if u.videos is not None else [])
+        for index in sorted(set(gone), reverse=True):             # from the back, so that the places before stay as they are
+            put("RemoveItemPreview", U32, a=(index,))
+        for v in u.videos or ():
+            put("AddItemPreviewVideo", S, a=(text(v),))
+        for p in u.screenshots or ():
+            put("AddItemPreviewFile", S, I32, a=(text(str(p)), IMAGE))
         if u.tags is not None:
             array = (S * len(u.tags))(*map(text, u.tags))
             put("SetItemTags", P, a=(C.byref(_Strings(array, len(u.tags))),))

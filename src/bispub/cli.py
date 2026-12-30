@@ -29,6 +29,8 @@ def show(item: Item) -> None:
     print(f"{item.title}\n  id          {item.id}\n  page        {item.url}\n  visibility  {item.visibility}\n"
           f"  updated     {time.strftime('%Y-%m-%d %H:%M', time.localtime(item.updated))}\n  tags        {', '.join(item.tags)}\n"
           f"  screenshots {len(item.screenshots)}")
+    if item.videos:
+        print(f"  videos      {', '.join(item.videos.values())}")
     for k, v in sorted(item.keys):
         print(f"  {k:<16}{v}")
 
@@ -100,6 +102,12 @@ def shots(u, item) -> str:
     return names + (f" (in place of {len(u.replaces)})" if u.replaces else "")
 
 
+def films(u, item) -> str:
+    if u.videos is None:
+        return f"{', '.join(item.videos.values())} (unchanged)" if item and item.videos else "none"
+    return (", ".join(u.videos) or "none") + (f" (in place of {len(u.drops)})" if u.drops else "")
+
+
 def cmd_publish(a) -> int:
     path = Path(a.config) if a.config else config.find(Path(a.mod) if a.mod else Path.cwd())
     c = config.load(path)
@@ -117,6 +125,8 @@ def cmd_publish(a) -> int:
         s.preview = Path(a.preview)
     if a.screenshot:
         s.screenshots = [Path(p) for p in a.screenshot]
+    if a.video:
+        s.videos = a.video
     if a.tag:
         s.tags = a.tag
     s.changes = config.read_text(Path(a.changes_file)) if a.changes_file else a.changes or ""
@@ -141,6 +151,7 @@ def cmd_publish(a) -> int:
               f"  description {f'{len(u.description)} characters' if u.description is not None else 'unchanged' if item else 'none'}\n"
               f"  preview     {u.preview or ('unchanged' if item else 'none')}\n"
               f"  screenshots {shots(u, item)}\n"
+              f"  videos      {films(u, item)}\n"
               f"  changes     {u.changes or 'none'}")
         if a.dry_run:
             print("dry run: nothing was sent")
@@ -198,6 +209,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--description-file", metavar="FILE")
     q.add_argument("--preview", metavar="IMAGE")
     q.add_argument("--screenshot", action="append", metavar="IMAGE", help="repeatable: the page's pictures, in this order")
+    q.add_argument("--video", action="append", metavar="YOUTUBE", help="repeatable: the page's YouTube videos, as addresses or ids")
     q.add_argument("--tag", action="append", metavar="TAG", help=f"repeatable: {', '.join(TAGS)}")
     q.add_argument("--visibility", choices=VISIBILITY, help="default for a new item: private")
     q.add_argument("--changes", metavar="TEXT", help="change notes")

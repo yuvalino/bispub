@@ -2,7 +2,7 @@ import pytest
 
 from bispub import cli, config
 from bispub.mod import Mod
-from bispub.publish import Settings, SettingsError, plan, publish
+from bispub.publish import Settings, SettingsError, plan, publish, video_id
 from bispub.steam import Item, SteamError
 
 
@@ -140,8 +140,49 @@ def test_screenshots_keep_the_order_of_the_file(folder, steam, tmp_path, capsys)
     assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 2
 
 
+@pytest.mark.parametrize("text", ["dQw4w9WgXcQ", " https://youtu.be/dQw4w9WgXcQ?t=5", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                                  "youtube.com/watch?list=PL1&v=dQw4w9WgXcQ&t=3s", "https://youtube.com/shorts/dQw4w9WgXcQ",
+                                  "https://www.youtube.com/embed/dQw4w9WgXcQ"])
+def test_video_id(text):
+    assert video_id(text) == "dQw4w9WgXcQ"
+
+
+@pytest.mark.parametrize("text", ["", "short", "https://vimeo.com/12345678901", "https://youtu.be/", "dQw4w9WgXcQx", "a b c d e f"])
+def test_not_a_video(text):
+    with pytest.raises(SettingsError):
+        video_id(text)
+
+
+def test_videos(folder, steam, tmp_path, capsys):
+    a, b = "aaaaaaaaaaa", "bbbbbbbbbb_"
+    cfg = tmp_path / "bispub.toml"
+    cfg.write_text(f'[publish]\nmod = "@Test"\nvideos = ["https://youtu.be/{a}", "{b}", "{a}"]\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    u = steam.sent[1]
+    assert u.videos == [a, b] and u.drops == [] and u.screenshots is None
+    # the page has other videos: they go, and the pictures stay
+    steam.stored = Item(555, **ITEM, screenshots=[0, 2], videos={1: "ccccccccccc", 3: a})
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    u = steam.sent[1]
+    assert u.videos == [a, b] and u.drops == [1, 3] and u.replaces == [] and "in place of 2" in capsys.readouterr().out
+    # the page has these videos already: nothing to do
+    steam.stored = Item(555, **ITEM, videos={0: a, 4: b})
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].videos is None and f"{a}, {b} (unchanged)" in capsys.readouterr().out
+    cfg.write_text('[publish]\nid = 555\nmod = "@Test"\nvideos = []\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].videos == [] and steam.sent[1].drops == [0, 4]
+    cfg.write_text('[publish]\nid = 555\nmod = "@Test"\n')
+    assert cli.main(["publish", "--config", str(cfg), "--yes"]) == 0
+    assert steam.sent[1].videos is None                                                       # not named: left alone
+    assert cli.main(["publish", "--config", str(cfg), "--yes", "--video", "ccccccccccc"]) == 0
+    assert steam.sent[1].videos == ["ccccccccccc"]
+    assert cli.main(["publish", "--config", str(cfg), "--yes", "--video", "https://example.com/x"]) == 2
+
+
 @pytest.mark.parametrize("text", ["[publish]\nnmae = 'x'", "[publish]\nid = '5'", "[build]\nx = 1", "[publish]\ntags = [1]", "[",
-                                  "[publish]\nscreenshots = 'a.jpg'", "[publish]\nscreenshots = [1]"])
+                                  "[publish]\nscreenshots = 'a.jpg'", "[publish]\nscreenshots = [1]", "[publish]\nvideos = 'x'",
+                                  "[publish]\nvideos = [1]"])
 def test_bad_config(tmp_path, text):
     (tmp_path / "bispub.toml").write_text(text)
     with pytest.raises(SettingsError):

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bispub"
-version = "0.0.1"
+version = "0.0.2"
 description = "Check DayZ mods and publish them to the Steam Workshop from the command line"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from contextlib import ExitStack, contextmanager
@@ -16,10 +17,19 @@ TAGS = ("Animation", "Character", "Economy", "Environment", "Equipment", "Mechan
 LINKS = {"website": "bis_website", "facebook": "facebook", "youtube": "youtube", "twitter": "twitter", "reddit": "reddit"}
 CONTENT_KEYS = ["bis_platform", "bis_bitness", "bis_signature", "bis_shortHash", "bis_longHash", "bis_displayName", "bis_size"]
 MAX_PREVIEW = 999_999
+VIDEO = re.compile(r"(?:(?:https?://)?(?:(?:www\.|m\.)?youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/)|youtu\.be/))?"
+                   r"([A-Za-z0-9_-]{11})(?:[?&#/].*)?")
 
 
 class SettingsError(ValueError):
     pass
+
+
+def video_id(text: str) -> str:
+    """The id of a YouTube video, from the id itself or from an address of the video."""
+    if m := VIDEO.fullmatch(text.strip()):
+        return m[1]
+    raise SettingsError(f"not a YouTube video: {text!r}; give its address or its 11 character id")
 
 
 @dataclass
@@ -34,6 +44,7 @@ class Settings:
     changes: str = ""
     screenshots: list[Path] | None = None       # the page's pictures in this order; [] takes them all away
     links: dict[str, str] = field(default_factory=dict)
+    videos: list[str] | None = None             # the page's YouTube videos, as ids or addresses; [] takes them all away
 
     def check(self) -> None:
         for name, limit in (("title", 127), ("description", 7999), ("changes", 7999)):
@@ -58,6 +69,8 @@ class Settings:
         for p in self.screenshots or ():
             if not Path(p).is_file():
                 raise SettingsError(f"no such screenshot: {p}")
+        if self.videos is not None:
+            self.videos = list(dict.fromkeys(video_id(v) for v in self.videos))
 
 
 def plan(mod: Mod, s: Settings, item: Item | None) -> Update:
@@ -67,6 +80,8 @@ def plan(mod: Mod, s: Settings, item: Item | None) -> Update:
                changes=s.changes, preview=s.preview)
     if s.screenshots is not None:
         u.screenshots, u.replaces = [Path(p) for p in s.screenshots], list(item.screenshots) if item else []
+    if s.videos is not None and s.videos != (list(item.videos.values()) if item else []):
+        u.videos, u.drops = list(s.videos), list(item.videos) if item else []
     if item is None:
         u.title = u.title or mod.name or mod.folder.resolve().name.lstrip("@")
         u.visibility = u.visibility or "private"
